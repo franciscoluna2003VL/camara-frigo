@@ -1,0 +1,647 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Camara 1</title>
+    <style>
+      body {
+        margin: 0;
+        overflow: hidden;
+        background: #0b1220;
+        font-family:
+          system-ui,
+          Segoe UI,
+          Arial;
+      }
+      #panel {
+        position: absolute;
+        top: 12px;
+        left: 12px;
+        z-index: 100;
+        width: 340px;
+        padding: 14px 14px 12px;
+        background: rgba(8, 12, 20, 0.78);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 14px;
+        color: #eaf2ff;
+        backdrop-filter: blur(8px);
+        box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+      }
+      #panel b {
+        font-size: 14px;
+        letter-spacing: 0.3px;
+      }
+      #panel .sub {
+        font-size: 12px;
+        color: #a9b7d6;
+        margin-top: 6px;
+        line-height: 1.25;
+      }
+      #panel label {
+        display: block;
+        margin-top: 10px;
+        font-size: 12px;
+        color: #b7c6e6;
+      }
+      #panel select,
+      #panel input,
+      #panel button {
+        width: 100%;
+        margin-top: 6px;
+        padding: 9px 10px;
+        border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(255, 255, 255, 0.06);
+        color: #eaf2ff;
+        outline: none;
+      }
+      #panel input::placeholder {
+        color: rgba(234, 242, 255, 0.55);
+      }
+      #panel .row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+      }
+      #panel .btn {
+        border: 0;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      #panel .primary {
+        background: #2b6df6;
+      }
+      #panel .danger {
+        background: #ef4444;
+      }
+      #panel .ghost {
+        background: #334155;
+        font-weight: 600;
+      }
+      #toast {
+        position: absolute;
+        right: 12px;
+        top: 12px;
+        z-index: 120;
+        padding: 10px 12px;
+        border-radius: 12px;
+        background: rgba(0, 0, 0, 0.75);
+        color: #fff;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        display: none;
+        max-width: 420px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="panel">
+      <b id="tituloCamara">❄️ Camara 1</b>
+
+      <label>Cámara</label>
+      <select id="camaraSelect"></select>
+
+      <label>Zona</label>
+      <select id="zona"></select>
+
+      <label>Fila (según zona)</label>
+      <select id="fila"></select>
+
+      <div class="row">
+        <div>
+          <label>Tarima desde</label>
+          <select id="tarimaDesde"></select>
+        </div>
+        <div>
+          <label>Tarima hasta</label>
+          <select id="tarimaHasta"></select>
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>Estiba desde</label>
+          <select id="estibaDesde"></select>
+        </div>
+        <div>
+          <label>Estiba hasta</label>
+          <select id="estibaHasta"></select>
+        </div>
+      </div>
+
+      <label>Producto</label>
+      <input
+        id="mercancia"
+        placeholder="Ej: botes frío negros / lote / sku..."
+      />
+
+      <button class="btn primary" id="btnIngresar">Ingresar (Rango)</button>
+      <button class="btn danger" id="btnQuitar">Quitar (Rango)</button>
+    </div>
+
+    <div id="toast"></div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128/examples/js/controls/OrbitControls.js"></script>
+
+    <script>
+      /* =========================
+   CONFIG
+========================= */
+      const TARIMAS = 6; // fondo 1-6 => tarima
+      const ESTIBAS = 4; // estiba 1-4
+      const FILAS_MAX = 14;
+
+      // zonas como BLOQUES separados (con pasillo real)
+      const ZONAS = [
+        { name: "LADO A", filas: [1, 14], tint: 0x3b82f6 },
+        { name: "PASILLO 1", filas: [12, 14], tint: 0xf59e0b },
+        { name: "PASILLO 2", filas: [14, 14], tint: 0xfb7185 },
+        { name: "PASILLO 3", filas: [14, 14], tint: 0xa3e635 },
+        { name: "LADO B", filas: [1, 14], tint: 0x22c55e },
+      ];
+
+      // separaciones/escala (ajustado para verse “tipo nave”)
+      const bayPitchX = 3.2; // separación entre tarimas dentro de un bloque
+      const rowPitchZ = 3.0; // separación entre filas
+      const levelPitchY = 2.2; // separación vertical (estiba)
+      const blockGapX = 2.0; // PASILLO entre bloques (para que se vea la división)
+
+      // rack dimensions
+      const bayWidth = 2.6;
+      const bayDepth = 1.6; // profundidad visual del rack (una sola fila, pero con grosor)
+      const uprightR = 0.06;
+      const beamH = 0.1;
+      const beamW = bayWidth;
+      const beamD = 0.1;
+
+      // tarima negra (botes frío)
+      const toteW = 2.2;
+      const toteH = 1.4;
+      const toteD = 1.2;
+
+      const TOTAL_CAMARAS = 7;
+      let CAMARA_ACTIVA = 1;
+      let STORAGE_KEY = "CUARTO_FRIO_CAMARA_1";
+
+      /* =========================
+   DATA
+========================= */
+      let data = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+
+      function k(z, f, t, e) {
+        return `${z}|F${f}|T${t}|E${e}`;
+      }
+      function save() {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+      }
+
+      /* =========================
+   UI
+========================= */
+      const $zona = document.getElementById("zona");
+      const $fila = document.getElementById("fila");
+      const $td = document.getElementById("tarimaDesde");
+      const $th = document.getElementById("tarimaHasta");
+      const $ed = document.getElementById("estibaDesde");
+      const $eh = document.getElementById("estibaHasta");
+      const $m = document.getElementById("mercancia");
+      const $toast = document.getElementById("toast");
+
+      /* =========================
+   CAMARAS (NUEVA FUNCIONALIDAD)
+========================= */
+
+      const $camaraSelect = document.getElementById("camaraSelect");
+      const $tituloCamara = document.getElementById("tituloCamara");
+
+      // llenar selector
+      for (let i = 1; i <= TOTAL_CAMARAS; i++) {
+        const o = document.createElement("option");
+        o.value = i;
+        o.textContent = "Cámara " + i;
+        $camaraSelect.appendChild(o);
+      }
+
+      function cargarCamara(numero) {
+        CAMARA_ACTIVA = numero;
+        STORAGE_KEY = "CUARTO_FRIO_CAMARA_" + numero;
+
+        $tituloCamara.textContent = "❄️ Camara " + numero;
+
+        data = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+
+        // repintar totes según data nueva
+        for (const [key, tote] of totesByKey.entries()) {
+          if (data[key]) {
+            tote.material.color.set(0x16a34a);
+          } else {
+            tote.material.color.set(0x111827);
+          }
+        }
+
+        toast("📦 Cambiaste a Cámara " + numero);
+      }
+
+      $camaraSelect.addEventListener("change", (e) => {
+        cargarCamara(+e.target.value);
+      });
+
+      function toast(msg) {
+        $toast.textContent = msg;
+        $toast.style.display = "block";
+        clearTimeout(toast._t);
+        toast._t = setTimeout(() => ($toast.style.display = "none"), 2200);
+      }
+
+      function fill(sel, from, to) {
+        sel.innerHTML = "";
+        for (let i = from; i <= to; i++) {
+          const o = document.createElement("option");
+          o.value = i;
+          o.textContent = i;
+          sel.appendChild(o);
+        }
+      }
+
+      ZONAS.forEach((z) => {
+        const o = document.createElement("option");
+        o.value = z.name;
+        o.textContent = z.name;
+        $zona.appendChild(o);
+      });
+
+      fill($td, 1, TARIMAS);
+      fill($th, 1, TARIMAS);
+      fill($ed, 1, ESTIBAS);
+      fill($eh, 1, ESTIBAS);
+      $th.value = TARIMAS;
+      $eh.value = ESTIBAS;
+
+      function updateFilaOptions() {
+        const z = ZONAS.find((x) => x.name === $zona.value);
+        fill($fila, z.filas[0], z.filas[1]);
+      }
+      $zona.addEventListener("change", updateFilaOptions);
+      updateFilaOptions();
+
+      /* =========================
+   THREE SETUP (Cuarto Frío look)
+========================= */
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x0b1220);
+      scene.fog = new THREE.Fog(0x0b1220, 35, 220); // niebla fría suave
+
+      const camera = new THREE.PerspectiveCamera(
+        55,
+        window.innerWidth / window.innerHeight,
+        0.1,
+        2000,
+      );
+      camera.position.set(65, 38, 85);
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+      renderer.shadowMap.enabled = true;
+      document.body.appendChild(renderer.domElement);
+
+      const controls = new THREE.OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.06;
+      controls.minDistance = 5;
+      controls.maxDistance = 80;
+      controls.maxPolarAngle = Math.PI / 2.1; // evita que se meta debajo del piso
+      // no dejar vista completamente cenital
+      controls.minPolarAngle = Math.PI / 6;
+      controls.enablePan = false;
+      controls.target.set(40, 0, 20); // ejemplo
+      controls.update();
+
+      // luces “frías” tipo cuarto frío
+      const amb = new THREE.AmbientLight(0xdbeafe, 0.55);
+      scene.add(amb);
+
+      const keyLight = new THREE.DirectionalLight(0xe0f2fe, 1.05);
+      keyLight.position.set(90, 140, 60);
+      keyLight.castShadow = true;
+      keyLight.shadow.mapSize.width = 2048;
+      keyLight.shadow.mapSize.height = 2048;
+      scene.add(keyLight);
+
+      const fillLight = new THREE.DirectionalLight(0xbfe6ff, 0.35);
+      fillLight.position.set(-120, 80, -90);
+      scene.add(fillLight);
+
+      // piso industrial
+      const floor = new THREE.Mesh(
+        new THREE.PlaneGeometry(1200, 1200),
+        new THREE.MeshStandardMaterial({
+          color: 0xbfc7d5,
+          roughness: 0.85,
+          metalness: 0.05,
+        }),
+      );
+      floor.rotation.x = -Math.PI / 2;
+      floor.position.y = -0.9;
+      floor.receiveShadow = true;
+      scene.add(floor);
+
+      // paredes mínimas (para sentir “cuarto”)
+      const wallMat = new THREE.MeshStandardMaterial({
+        color: 0xe5e7eb,
+        roughness: 0.9,
+      });
+      const backWall = new THREE.Mesh(
+        new THREE.BoxGeometry(1200, 120, 2),
+        wallMat,
+      );
+      backWall.position.set(0, 45, 100);
+      scene.add(backWall);
+
+      // ===== PARED IZQUIERDA =====
+      const leftWall = new THREE.Mesh(
+        new THREE.BoxGeometry(2, 120, 1200),
+        wallMat,
+      );
+
+      // colócala un poco antes del primer rack
+      leftWall.position.set(-40, 45, 60);
+      scene.add(leftWall);
+
+      // ===== PARED DERECHA =====
+      const rightWall = new THREE.Mesh(
+        new THREE.BoxGeometry(2, 120, 1200),
+        wallMat,
+      );
+
+      // colócala después del último bloque
+      rightWall.position.set(120, 45, 60);
+      scene.add(rightWall);
+
+      /* =========================
+   MATERIALS (Rack + Tote)
+========================= */
+
+      const rackSteel = new THREE.MeshStandardMaterial({
+        color: 0xcbd5e1,
+        metalness: 0.85,
+        roughness: 0.25,
+      });
+      const rackBeam = new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        metalness: 0.75,
+        roughness: 0.35,
+      });
+      const toteEmpty = new THREE.MeshStandardMaterial({
+        color: 0x111827,
+        metalness: 0.15,
+        roughness: 0.8,
+      });
+      const toteFull = new THREE.MeshStandardMaterial({
+        color: 0x16a34a,
+        metalness: 0.1,
+        roughness: 0.75,
+      });
+
+      // para resaltar contorno
+      const edgeMat = new THREE.LineBasicMaterial({ color: 0x0b1220 });
+
+      /* =========================
+   BUILD BLOCKS (separados)
+   Ejes:
+   - X: bloques
+   - Z: filas
+   - Y: estiba
+   - Dentro del bloque, X interno: tarimas 1..6
+========================= */
+      const totesByKey = new Map();
+
+      function addEdges(mesh) {
+        const geo = new THREE.EdgesGeometry(mesh.geometry);
+        const edges = new THREE.LineSegments(geo, edgeMat);
+        edges.position.copy(mesh.position);
+        edges.rotation.copy(mesh.rotation);
+        edges.scale.copy(mesh.scale);
+        scene.add(edges);
+      }
+
+      function buildBlock(blockIndex, zone) {
+        // base X por bloque con PASILLO (gap)
+        const baseX = blockIndex * (TARIMAS * bayPitchX + blockGapX);
+
+        // etiqueta simple (placa)
+        const plate = new THREE.Mesh(
+          new THREE.BoxGeometry(TARIMAS * bayPitchX - 0.6, 0.4, 1.4),
+          new THREE.MeshStandardMaterial({
+            color: zone.tint,
+            roughness: 0.6,
+            metalness: 0.1,
+          }),
+        );
+        plate.position.set(
+          baseX + ((TARIMAS - 1) * bayPitchX) / 2,
+          0.5,
+          (zone.filas[0] - 1) * rowPitchZ - 2.2,
+        );
+        scene.add(plate);
+
+        // construir racks solo donde existan filas en esa zona
+        for (let fila = zone.filas[0]; fila <= zone.filas[1]; fila++) {
+          const zRow = (fila - 1) * rowPitchZ;
+
+          // ===== UPRIGHTS: 2 postes (frente/atrás) por cada “columna” de tarima
+          // Hacemos postes al inicio y fin de cada bay (tarima) para que se vea rack real
+          for (let t = 1; t <= TARIMAS; t++) {
+            const xBay = baseX + (t - 1) * bayPitchX;
+
+            // postes frente/atrás
+            const uprightGeo = new THREE.CylinderGeometry(
+              uprightR,
+              uprightR,
+              ESTIBAS * levelPitchY + 0.8,
+              10,
+            );
+            const u1 = new THREE.Mesh(uprightGeo, rackSteel);
+            const u2 = new THREE.Mesh(uprightGeo, rackSteel);
+
+            u1.position.set(
+              xBay,
+              (ESTIBAS * levelPitchY) / 2,
+              zRow - bayDepth / 2,
+            );
+            u2.position.set(
+              xBay,
+              (ESTIBAS * levelPitchY) / 2,
+              zRow + bayDepth / 2,
+            );
+            u1.castShadow = u2.castShadow = true;
+
+            scene.add(u1);
+            scene.add(u2);
+
+            // cross bar inferior (para “base”)
+            const baseBeam = new THREE.Mesh(
+              new THREE.BoxGeometry(0.12, 0.12, bayDepth + 0.2),
+              rackBeam,
+            );
+            baseBeam.position.set(xBay, 0.2, zRow);
+            baseBeam.castShadow = true;
+            scene.add(baseBeam);
+          }
+
+          // ===== BEAMS por nivel: vigas frontales y traseras que conectan tarimas
+          for (let e = 1; e <= ESTIBAS; e++) {
+            const yLevel = (e - 1) * levelPitchY + 0.55;
+
+            // beam a lo largo de todas las tarimas (para que se vea “racks continuos”)
+            const spanW = (TARIMAS - 1) * bayPitchX + 0.05;
+            const beamGeo = new THREE.BoxGeometry(spanW, beamH, beamD);
+
+            const front = new THREE.Mesh(beamGeo, rackBeam);
+            const back = new THREE.Mesh(beamGeo, rackBeam);
+
+            front.position.set(baseX + spanW / 2, yLevel, zRow - bayDepth / 2);
+            back.position.set(baseX + spanW / 2, yLevel, zRow + bayDepth / 2);
+
+            front.castShadow = back.castShadow = true;
+
+            scene.add(front);
+            scene.add(back);
+          }
+
+          // ===== TOTES (tarimas negras) por bay y nivel
+          for (let t = 1; t <= TARIMAS; t++) {
+            const xBay = baseX + (t - 1) * bayPitchX;
+
+            for (let e = 1; e <= ESTIBAS; e++) {
+              const y = (e - 1) * levelPitchY + 1.25;
+
+              const key = k(zone.name, fila, t, e);
+
+              const isFull = !!data[key];
+              const tote = new THREE.Mesh(
+                new THREE.BoxGeometry(toteW, toteH, toteD),
+                isFull ? toteFull.clone() : toteEmpty.clone(),
+              );
+              tote.position.set(xBay, y, zRow);
+              tote.castShadow = true;
+              tote.userData = { zone: zone.name, fila, tarima: t, estiba: e };
+
+              scene.add(tote);
+              addEdges(tote);
+
+              totesByKey.set(key, tote);
+            }
+          }
+        }
+
+        // ===== Piso de pasillo entre bloques (para “división”)
+        // Un rectángulo debajo del bloque con un tono distinto
+        const pad = new THREE.Mesh(
+          new THREE.BoxGeometry(
+            TARIMAS * bayPitchX + 2,
+            0.1,
+            FILAS_MAX * rowPitchZ + 6,
+          ),
+          new THREE.MeshStandardMaterial({
+            color: 0x94a3b8,
+            roughness: 0.95,
+            metalness: 0.0,
+          }),
+        );
+        pad.position.set(
+          baseX + ((TARIMAS - 1) * bayPitchX) / 2,
+          -0.85,
+          ((FILAS_MAX - 1) * rowPitchZ) / 2,
+        );
+        pad.receiveShadow = true;
+        scene.add(pad);
+      }
+
+      ZONAS.forEach((zone, i) => buildBlock(i, zone));
+
+      // iniciar en cámara 1
+      cargarCamara(1);
+      /* =========================
+   RANGE APPLY
+========================= */
+      function norm(a, b) {
+        a = +a;
+        b = +b;
+        return a <= b ? [a, b] : [b, a];
+      }
+
+      function applyRange(mode) {
+        const zone = $zona.value;
+        const fila = +$fila.value;
+        const [t1, t2] = norm($td.value, $th.value);
+        const [e1, e2] = norm($ed.value, $eh.value);
+
+        const total = (t2 - t1 + 1) * (e2 - e1 + 1);
+
+        if (mode === "set") {
+          const val = ($m.value || "").trim();
+          if (!val) return alert("Escribe la mercancía para ingresar.");
+          for (let t = t1; t <= t2; t++) {
+            for (let e = e1; e <= e2; e++) {
+              const key = k(zone, fila, t, e);
+              if (!totesByKey.has(key)) continue; // por si seleccionan fila no existente en esa zona
+              data[key] = val;
+              // pintar verde
+              const tote = totesByKey.get(key);
+              tote.material.color.set(0x16a34a);
+            }
+          }
+          save();
+          toast(
+            `✅ Ingresado: ${total} espacios (${zone} | F${fila} | T${t1}-${t2} | E${e1}-${e2})`,
+          );
+        } else {
+          if (
+            !confirm(
+              `¿Quitar mercancía de ${total} espacios?\n${zone} | F${fila} | T${t1}-${t2} | E${e1}-${e2}`,
+            )
+          )
+            return;
+          for (let t = t1; t <= t2; t++) {
+            for (let e = e1; e <= e2; e++) {
+              const key = k(zone, fila, t, e);
+              if (!totesByKey.has(key)) continue;
+              delete data[key];
+              const tote = totesByKey.get(key);
+              tote.material.color.set(0x111827);
+            }
+          }
+          save();
+          toast(
+            `🧹 Quitado: ${total} espacios (${zone} | F${fila} | T${t1}-${t2} | E${e1}-${e2})`,
+          );
+        }
+      }
+
+      document
+        .getElementById("btnIngresar")
+        .addEventListener("click", () => applyRange("set"));
+      document
+        .getElementById("btnQuitar")
+        .addEventListener("click", () => applyRange("clear"));
+
+      /* =========================
+   RENDER LOOP + RESIZE
+========================= */
+      function animate() {
+        requestAnimationFrame(animate);
+        controls.update();
+        renderer.render(scene, camera);
+      }
+      animate();
+
+      window.addEventListener("resize", () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+    </script>
+  </body>
+</html>
